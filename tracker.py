@@ -2,70 +2,88 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote
 import requests
 
-# Credenciales desde variables de entorno (GitHub Secrets)
 SERPAPI_KEY = os.environ["SERPAPI_KEY"]
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
 
-# Configuración de la búsqueda
-ORIGEN = "AEP"          # o "EZE"
-DESTINO = "GIG"
-IDA = "2027-03-05"
-VUELTA = "2027-03-15"
-PRECIO_OBJETIVO = 300   # en USD
-
+RUTAS_FILE = Path("rutas.json")
 HISTORIAL_FILE = Path("historial_precios.json")
 
 
-def cargar_historial():
-    if not HISTORIAL_FILE.exists():
-        return {}
-    with HISTORIAL_FILE.open("r", encoding="utf-8") as f:
+def cargar_json(ruta_archivo, default):
+    if not ruta_archivo.exists():
+        return default
+    with ruta_archivo.open("r", encoding="utf-8") as f:
         return json.load(f)
 
 
-def guardar_historial(data):
-    with HISTORIAL_FILE.open("w", encoding="utf-8") as f:
+def guardar_json(ruta_archivo, data):
+    with ruta_archivo.open("w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-def buscar_mejor_vuelo():
+def construir_link_fallback(ruta):
+    query = quote(
+        f"Vuelos de {ruta['origen']} a {ruta['destino']} del {ruta['ida']} al {ruta['vuelta']}"
+    )
+    return f"https://www.google.com/travel/flights?q={query}"
+
+
+def buscar_mejor_vuelo(ruta):
     url = "https://serpapi.com/search.json"
     params = {
         "engine": "google_flights",
-        "departure_id": ORIGEN,
-        "arrival_id": DESTINO,
-        "outbound_date": IDA,
-        "return_date": VUELTA,
+        "departure_id": ruta["origen"],
+        "arrival_id": ruta["destino"],
+        "outbound_date": ruta["ida"],
+        "return_date": ruta["vuelta"],
         "currency": "USD",
         "hl": "es",
         "api_key": SERPAPI_KEY,
     }
+    if "max_escalas" in ruta and ruta["max_escalas"] is not None:
+        mapa_stops = {0: 1, 1: 2, 2: 3}
+        if ruta["max_escalas"] in mapa_stops:
+            params["stops"] = mapa_stops[ruta["max_escalas"]]
+
     resp = requests.get(url, params=params, timeout=30)
     resp.raise_for_status()
     data = resp.json()
 
     vuelos = data.get("best_flights") or data.get("other_flights") or []
-    return vuelos[0] if vuelos else None
+    link_oferta = (
+        data.get("search_metadata", {}).get("google_flights_url")
+        or construir_link_fallback(ruta)
+    )
+    return (vuelos[0], link_oferta) if vuelos else (None, link_oferta)
 
 
 def enviar_telegram(mensaje):
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     resp = requests.post(
         url,
-        json={"chat_id": CHAT_ID, "text": mensaje, "parse_mode": "HTML"},
+        json={
+            "chat_id": CHAT_ID,
+            "text": mensaje,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        },
         timeout=15,
     )
     resp.raise_for_status()
 
 
-def main():
-    mejor = buscar_mejor_vuelo()
+def procesar_ruta(ruta, historial):
+    nombre = ruta.get("nombre", f"{ruta['origen']}-{ruta['destino']}")
+    print(f"\n--- Evaluando: {nombre} ---")
+
+    mejor, link_oferta = buscar_mejor_vuelo(ruta)
     if not mejor:
-        print("No se encontraron vuelos para esa ruta/fechas.")
-        return
+        print("No se encontraron vuelos para esta configuración.")
+        return False
 
     precio = mejor.get("price")
     primer_tramo = mejor["flights"][0]
@@ -74,40 +92,59 @@ def main():
 
     print(f"Mejor precio actual: USD {precio} ({aerolinea}, {escalas} escalas)")
 
-    if precio is None or precio > PRECIO_OBJETIVO:
-        print("Precio por encima del objetivo o sin precio. No se envía alerta.")
-        return
+    if precio is None or precio > ruta["precio_objetivo"]:
+        print(f"Por encima del objetivo (USD {ruta['precio_objetivo']}).")
+        return False
 
-    historial = cargar_historial()
-    clave_ruta = f"{ORIGEN}-{DESTINO}_{IDA}_{VUELTA}"
+    clave_ruta = f"{ruta['origen']}-{ruta['destino']}_{ruta['ida']}_{ruta['vuelta']}"
     ultimo_alertado = historial.get(clave_ruta, {}).get("ultimo_precio_alertado")
 
     if ultimo_alertado is not None and precio >= ultimo_alertado:
-        print(
-            f"Ya se alertó a USD {ultimo_alertado} o menos "
-            f"(actual: USD {precio}). Se omite alerta repetida."
-        )
-        return
+        print(f"Ya alertado a USD {ultimo_alertado} o menos. Sin cambios.")
+        return False
 
     texto = (
-        f"✈️ <b>¡Nueva baja de precio!</b>\n"
-        f"<b>Ruta:</b> {ORIGEN} → {DESTINO}\n"
-        f"<b>Fechas:</b> {IDA} al {VUELTA}\n"
+        f"✈️ <b>¡Alerta de vuelo barato!</b>\n"
+        f"<b>Búsqueda:</b> {nombre}\n"
+        f"<b>Ruta:</b> {ruta['origen']} → {ruta['destino']}\n"
+        f"<b>Fechas:</b> {ruta['ida']} al {ruta['vuelta']}\n"
         f"<b>Aerolínea:</b> {aerolinea}\n"
         f"<b>Escalas (ida):</b> {escalas}\n"
         f"<b>Precio actual:</b> USD {precio}"
     )
     if ultimo_alertado is not None:
         texto += f"\n<i>(Antes alertado a USD {ultimo_alertado})</i>"
+    if link_oferta:
+        texto += f'\n\n🔗 <a href="{link_oferta}">Abrir oferta en Google Flights</a>'
 
     enviar_telegram(texto)
     print("Alerta enviada a Telegram.")
 
     historial[clave_ruta] = {
+        "nombre": nombre,
         "ultimo_precio_alertado": precio,
         "aerolinea": aerolinea,
     }
-    guardar_historial(historial)
+    return True
+
+
+def main():
+    rutas = cargar_json(RUTAS_FILE, [])
+    if not rutas:
+        print("No hay rutas configuradas en rutas.json.")
+        return
+
+    historial = cargar_json(HISTORIAL_FILE, {})
+    hubo_cambios = False
+
+    for ruta in rutas:
+        if not ruta.get("activa", True):
+            continue
+        if procesar_ruta(ruta, historial):
+            hubo_cambios = True
+
+    if hubo_cambios:
+        guardar_json(HISTORIAL_FILE, historial)
 
 
 if __name__ == "__main__":
