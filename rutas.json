@@ -1,0 +1,22 @@
+[
+  {
+    "nombre": "Río de Janeiro (Marzo)",
+    "activa": true,
+    "origen": "AEP",
+    "destino": "GIG",
+    "ida": "2027-03-05",
+    "vuelta": "2027-03-15",
+    "precio_objetivo": 300,
+    "max_escalas": 1
+  },
+  {
+    "nombre": "Río de Janeiro (desde Ezeiza)",
+    "activa": true,
+    "origen": "EZE",
+    "destino": "GIG",
+    "ida": "2027-03-05",
+    "vuelta": "2027-03-15",
+    "precio_objetivo": 300,
+    "max_escalas": 1
+  }
+]
