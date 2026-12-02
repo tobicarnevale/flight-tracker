@@ -12,6 +12,9 @@ CHAT_ID = os.environ["CHAT_ID"]
 RUTAS_FILE = Path("rutas.json")
 HISTORIAL_FILE = Path("historial_precios.json")
 
+# Cambiar a False cuando no quieras recibir resumen en corridas sin bajas nuevas
+AVISAR_SIN_BAJA = True
+
 
 def cargar_json(ruta_archivo, default):
     if not ruta_archivo.exists():
@@ -76,13 +79,15 @@ def enviar_telegram(mensaje):
     resp.raise_for_status()
 
 
-def procesar_ruta(ruta, historial):
+def procesar_ruta(ruta, historial, resumenes):
     nombre = ruta.get("nombre", f"{ruta['origen']}-{ruta['destino']}")
     print(f"\n--- Evaluando: {nombre} ---")
 
     mejor, link_oferta = buscar_mejor_vuelo(ruta)
     if not mejor:
-        print("No se encontraron vuelos para esta configuración.")
+        msg = f"• <b>{nombre}:</b> sin vuelos disponibles."
+        print(msg)
+        resumenes.append(msg)
         return False
 
     precio = mejor.get("price")
@@ -94,6 +99,9 @@ def procesar_ruta(ruta, historial):
 
     if precio is None or precio > ruta["precio_objetivo"]:
         print(f"Por encima del objetivo (USD {ruta['precio_objetivo']}).")
+        resumenes.append(
+            f"• <b>{nombre}:</b> USD {precio} ({aerolinea}) — por encima del tope de USD {ruta['precio_objetivo']}."
+        )
         return False
 
     clave_ruta = f"{ruta['origen']}-{ruta['destino']}_{ruta['ida']}_{ruta['vuelta']}"
@@ -101,6 +109,10 @@ def procesar_ruta(ruta, historial):
 
     if ultimo_alertado is not None and precio >= ultimo_alertado:
         print(f"Ya alertado a USD {ultimo_alertado} o menos. Sin cambios.")
+        resumenes.append(
+            f"• <b>{nombre}:</b> USD {precio} ({aerolinea}) — sin baja nueva (historial: USD {ultimo_alertado}). "
+            f'<a href="{link_oferta}">Ver</a>'
+        )
         return False
 
     texto = (
@@ -136,15 +148,21 @@ def main():
 
     historial = cargar_json(HISTORIAL_FILE, {})
     hubo_cambios = False
+    resumenes = []
 
     for ruta in rutas:
         if not ruta.get("activa", True):
             continue
-        if procesar_ruta(ruta, historial):
+        if procesar_ruta(ruta, historial, resumenes):
             hubo_cambios = True
 
     if hubo_cambios:
         guardar_json(HISTORIAL_FILE, historial)
+
+    if AVISAR_SIN_BAJA and resumenes:
+        cuerpo = "\n".join(resumenes)
+        enviar_telegram(f"ℹ️ <b>Chequeo de vuelos (sin bajas nuevas):</b>\n{cuerpo}")
+        print("Resumen enviado a Telegram.")
 
 
 if __name__ == "__main__":
