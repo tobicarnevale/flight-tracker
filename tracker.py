@@ -1,5 +1,7 @@
+import json
 import os
 import sys
+from pathlib import Path
 import requests
 
 # Credenciales desde variables de entorno (GitHub Secrets)
@@ -7,12 +9,26 @@ SERPAPI_KEY = os.environ["SERPAPI_KEY"]
 TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
 
-# Configuración de la búsqueda (v1.0)
+# Configuración de la búsqueda
 ORIGEN = "AEP"          # o "EZE"
 DESTINO = "GIG"
 IDA = "2027-03-05"
 VUELTA = "2027-03-15"
 PRECIO_OBJETIVO = 300   # en USD
+
+HISTORIAL_FILE = Path("historial_precios.json")
+
+
+def cargar_historial():
+    if not HISTORIAL_FILE.exists():
+        return {}
+    with HISTORIAL_FILE.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def guardar_historial(data):
+    with HISTORIAL_FILE.open("w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
 
 
 def buscar_mejor_vuelo():
@@ -58,17 +74,40 @@ def main():
 
     print(f"Mejor precio actual: USD {precio} ({aerolinea}, {escalas} escalas)")
 
-    if precio is not None and precio <= PRECIO_OBJETIVO:
-        texto = (
-            f"✈️ <b>Alerta de vuelo barato</b>\n"
-            f"<b>Ruta:</b> {ORIGEN} → {DESTINO}\n"
-            f"<b>Fechas:</b> {IDA} al {VUELTA}\n"
-            f"<b>Aerolínea:</b> {aerolinea}\n"
-            f"<b>Escalas (ida):</b> {escalas}\n"
-            f"<b>Precio:</b> USD {precio}"
+    if precio is None or precio > PRECIO_OBJETIVO:
+        print("Precio por encima del objetivo o sin precio. No se envía alerta.")
+        return
+
+    historial = cargar_historial()
+    clave_ruta = f"{ORIGEN}-{DESTINO}_{IDA}_{VUELTA}"
+    ultimo_alertado = historial.get(clave_ruta, {}).get("ultimo_precio_alertado")
+
+    if ultimo_alertado is not None and precio >= ultimo_alertado:
+        print(
+            f"Ya se alertó a USD {ultimo_alertado} o menos "
+            f"(actual: USD {precio}). Se omite alerta repetida."
         )
-        enviar_telegram(texto)
-        print("Alerta enviada a Telegram.")
+        return
+
+    texto = (
+        f"✈️ <b>¡Nueva baja de precio!</b>\n"
+        f"<b>Ruta:</b> {ORIGEN} → {DESTINO}\n"
+        f"<b>Fechas:</b> {IDA} al {VUELTA}\n"
+        f"<b>Aerolínea:</b> {aerolinea}\n"
+        f"<b>Escalas (ida):</b> {escalas}\n"
+        f"<b>Precio actual:</b> USD {precio}"
+    )
+    if ultimo_alertado is not None:
+        texto += f"\n<i>(Antes alertado a USD {ultimo_alertado})</i>"
+
+    enviar_telegram(texto)
+    print("Alerta enviada a Telegram.")
+
+    historial[clave_ruta] = {
+        "ultimo_precio_alertado": precio,
+        "aerolinea": aerolinea,
+    }
+    guardar_historial(historial)
 
 
 if __name__ == "__main__":
