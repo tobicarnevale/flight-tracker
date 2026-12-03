@@ -1,22 +1,30 @@
 [
   {
-    "nombre": "Río de Janeiro (Marzo)",
+    "nombre": "Río AEP Flexible (Marzo 2027)",
     "activa": true,
     "origen": "AEP",
     "destino": "GIG",
     "ida": "2027-03-05",
     "vuelta": "2027-03-15",
-    "precio_objetivo": 300,
+    "flex_ida_dias": 1,
+    "flex_vuelta_dias": 1,
+    "duracion_min": 9,
+    "duracion_max": 11,
+    "precio_objetivo": 270,
     "max_escalas": 1
   },
   {
-    "nombre": "Río de Janeiro (desde Ezeiza)",
+    "nombre": "Río EZE Flexible (Marzo 2027)",
     "activa": true,
     "origen": "EZE",
     "destino": "GIG",
     "ida": "2027-03-05",
     "vuelta": "2027-03-15",
-    "precio_objetivo": 300,
+    "flex_ida_dias": 1,
+    "flex_vuelta_dias": 1,
+    "duracion_min": 9,
+    "duracion_max": 11,
+    "precio_objetivo": 270,
     "max_escalas": 1
   }
 ]
